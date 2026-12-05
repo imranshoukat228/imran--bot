@@ -1,0 +1,225 @@
+// Imran Dairy & Livestock — WhatsApp Bot Server
+// Official WhatsApp Business API (Cloud API) + Express
+// Bot Imran ki tarah baat karta hai — Roman Urdu, dostana lehja.
+// Script: bot-script.md (greetings + FAQ + fallback rules, Imran ke diye hue)
+//
+// Chalane ke liye:
+//   1. npm install
+//   2. .env file banao (.env.example dekho)
+//   3. node bot-server.js
+//
+// Sirf text messages ka jawab deta hai. Delivery receipts / status updates ignore karta hai.
+
+const express = require('express');
+
+const app = express();
+app.use(express.json());
+
+const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'imran-bot-verify';
+const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN || '';
+const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID || '';
+const PORT = process.env.PORT || 3000;
+
+// ------------------------------------------------------------------
+// Coexistence — bot + Imran, ek hi number (03059697106)
+// Customer ka message aate hi foran jawab NAHI dete — pehle 2 minute
+// rukte hain. Agar is beech Imran WhatsApp Business app se jawab de de,
+// to Meta us ka bheja hua message webhook par echo karta hai — us se
+// pata chal jata hai ke Imran ne khud jawab de diya, aur bot khamosh
+// rehta hai (double reply nahi hota). Agar 2 minute mein Imran ne jawab
+// na diya, to bot jawab bhej deta hai.
+const BUSINESS_NUMBER = (process.env.BUSINESS_NUMBER || '923059697106').replace(/\D/g, '');
+const HUMAN_REPLY_WAIT_MS = parseInt(process.env.HUMAN_REPLY_WAIT_MS || '120000', 10);
+const pendingReplies = new Map(); // customer number -> { timer, text }
+
+function digitsOnly(n) {
+  return String(n || '').replace(/\D/g, '');
+}
+
+function cancelPending(customerWaId) {
+  const p = pendingReplies.get(customerWaId);
+  if (p) {
+    clearTimeout(p.timer);
+    pendingReplies.delete(customerWaId);
+    console.log('Imran ne khud jawab de diya — bot khamosh:', customerWaId);
+  }
+}
+
+function scheduleReply(customerWaId, text) {
+  cancelPending(customerWaId); // purana pending jawab hatao (naye message ka jawab dena hai)
+  const timer = setTimeout(async () => {
+    pendingReplies.delete(customerWaId);
+    const reply = getReply(text);
+    if (reply) {
+      await sendWhatsAppMessage(customerWaId, reply);
+    }
+  }, HUMAN_REPLY_WAIT_MS);
+  pendingReplies.set(customerWaId, { timer, text });
+  console.log('Customer message mila, bot 2 minute rukega:', customerWaId);
+}
+
+// ------------------------------------------------------------------
+// Bot ka dimagh — Imran ke diye hue jawab (bot-script.md se)
+// getReply(text) -> jawab (string) ya null (jawab na dena ho)
+// ------------------------------------------------------------------
+
+function normalize(text) {
+  return ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+}
+
+function has(t, ...words) {
+  return words.some((w) => t.includes(' ' + w + ' ') || t.includes(w));
+}
+
+function getReply(rawText) {
+  const t = normalize(rawText);
+  if (!t.trim()) return null;
+
+  // --- Greetings (pehle, kyunki in mein "kya/kaise" bhi aata hai) ---
+  if (has(t, 'assalam', 'aslam', 'aoa', 'salam')) {
+    return 'Walaikum Salam';
+  }
+  if (has(t, 'kaise ho', 'kese ho', 'kesy ho', 'kaisy ho', 'kya haal', 'haal chaal', 'kaisa ho', 'kaisi ho')) {
+    return 'Alhamdulillah, aap kaise ho?';
+  }
+  if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe')) {
+    return 'Kuch nahi, aap kya kar rahe ho?';
+  }
+
+  // --- Shukriya / Alvida (chhota izafa — Imran chahe to hata sakta hai) ---
+  if (has(t, 'shukriya', 'thanks', 'thank you', 'shukran')) {
+    return 'Koi baat nahi, khush raho!';
+  }
+  if (has(t, 'allah hafiz', 'bye', 'khuda hafiz')) {
+    return 'Allah Hafiz!';
+  }
+
+  // --- FAQ ---
+  // Pehle khaas topic (vaccination, deworming...) phir aam "kab" — warna
+  // "vaccination kab karwani hai" ka jawab ghalat "shaam" aa jata hai.
+  if (has(t, 'fee', 'fees', 'paisa', 'paisy', 'charges', 'rate', 'kitne paise')) {
+    return 'Fees Rs 1,000 hai.';
+  }
+  if (has(t, 'kahan', 'kis gaon', 'gaon', 'ilaqa', 'location', 'kahan se', 'kis jaga')) {
+    return 'Main Karor Lal Esan, Layyah ke aas-paas ke gaon mein kaam karta hoon. Aap apna gaon bata dein.';
+  }
+  if (has(t, 'vaccin', 'teeka', 'tika', 'teka')) {
+    return 'Vaccination saal mein 2 baar hoti hai — FMD, HS (Galghotu), BQ. Aap apne janwar ki tafseel bata dein.';
+  }
+  if (has(t, 'deworm', 'keera', 'keeron', 'kirm', 'keere')) {
+    return 'Har 3 mahine baad. Agar janwar kamzor ho ya doodh kam ho to foran bata dein.';
+  }
+  if (has(t, 'nasal', 'artificial', 'insemination', ' ai ')) {
+    return 'AI ki training June 2027 mein complete hogi — us ke baad main AI bhi karunga. Abhi vaccination, deworming aur ilaaj karta hoon.';
+  }
+  if (has(t, 'beemar', 'bimar', 'ilaaj', 'ilaj', 'bukhar', 'zakham', 'mariz')) {
+    return 'Haan, basic ilaaj karta hoon — bukhar, zakham, deworming. Agar bimari serious ho to vet doctor ko bulane ka mashwara dunga.';
+  }
+  if (has(t, 'khareed', 'kharid', 'bechna', 'bechni', 'bechna hai', 'lena hai')) {
+    return 'Haan, main madad kar sakta hoon. Aap janwar ki tafseel (umar, doodh, qeemat) bhej dein.';
+  }
+  if (has(t, 'doodh kam', 'doodh')) {
+    return 'Doodh kam hone ki wajah check karni hogi. Aap janwar ki tafseel bhej dein, main bata dunga.';
+  }
+  if (has(t, 'rabta', 'number', 'contact', 'phone')) {
+    return 'Isi number par WhatsApp karein. Aap apna gaon aur masla likh dein, main jald jawab dunga.';
+  }
+  if (has(t, 'kab', 'timing', 'kis waqt', 'aa sakte', 'aao ge', 'kab aao', 'kab aao ge', 'time')) {
+    return 'Main shaam ko aata hoon.';
+  }
+
+  // --- Fallback rules (Imran ke diye hue) ---
+  // Sawal jaisa lage lekin jawab na pata ho -> "busy" wala jawab
+  const questionWords = ['kya', 'kab', 'kitna', 'kitne', 'kaise', 'kese', 'kahan', 'kon', 'kyun', 'kis'];
+  const looksLikeQuestion = rawText.includes('?') || questionWords.some((w) => t.includes(' ' + w + ' '));
+  if (looksLikeQuestion) {
+    return 'Yar naraz na ho, Imran abhi busy hai, thori der baad dobara message karna ya call kar lena';
+  }
+  // Samajh na aaye -> dobara batao
+  return 'Yar samajh nahi aayi, dobara batao';
+}
+
+// ------------------------------------------------------------------
+// WhatsApp Cloud API — jawab bhejna
+// ------------------------------------------------------------------
+
+async function sendWhatsAppMessage(to, body) {
+  if (!WHATSAPP_TOKEN || !PHONE_NUMBER_ID) {
+    console.log('[DRY RUN] To:', to, '| Reply:', body);
+    console.log('WHATSAPP_TOKEN ya PHONE_NUMBER_ID set nahi hai — message bheja nahi gaya.');
+    return;
+  }
+  const res = await fetch(`https://graph.facebook.com/v21.0/${PHONE_NUMBER_ID}/messages`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${WHATSAPP_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to,
+      type: 'text',
+      text: { body },
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    console.error('WhatsApp send error:', JSON.stringify(data));
+  } else {
+    console.log('Sent to', to, ':', body);
+  }
+}
+
+// ------------------------------------------------------------------
+// Webhook — Meta is ko call karta hai
+// ------------------------------------------------------------------
+
+// GET /webhook — Meta verification (hub.challenge wapas bhejna)
+app.get('/webhook', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && token === VERIFY_TOKEN) {
+    console.log('Webhook verified.');
+    return res.status(200).send(challenge);
+  }
+  return res.sendStatus(403);
+});
+
+// POST /webhook — aane wale messages
+app.post('/webhook', async (req, res) => {
+  res.sendStatus(200); // Meta ko foran OK — jawab baad mein bhejte hain
+  try {
+    const entry = req.body.entry && req.body.entry[0];
+    const changes = entry && entry.changes && entry.changes[0];
+    const value = changes && changes.value;
+    const messages = (value && value.messages) || [];
+    const contacts = (value && value.contacts) || [];
+    for (const msg of messages) {
+      // Imran ne app se bheja hua message (echo) — us customer ke liye
+      // bot ka pending jawab cancel kar do (Imran ne khud jawab de diya).
+      if (digitsOnly(msg.from) === BUSINESS_NUMBER) {
+        const recipient = contacts[0] && contacts[0].wa_id;
+        if (recipient) {
+          cancelPending(digitsOnly(recipient));
+        } else {
+          // Kis customer ko jawab diya, pata na chale to sab pending rok do
+          [...pendingReplies.keys()].forEach((id) => cancelPending(id));
+        }
+        continue;
+      }
+      if (msg.type !== 'text') continue; // sirf text ka jawab
+      scheduleReply(digitsOnly(msg.from), msg.text && msg.text.body);
+    }
+  } catch (err) {
+    console.error('Webhook error:', err);
+  }
+});
+
+app.get('/', (req, res) => res.send('Imran Dairy & Livestock — WhatsApp Bot chal raha hai.'));
+
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
+}
+
+module.exports = { getReply, app };
