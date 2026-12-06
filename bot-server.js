@@ -8,7 +8,8 @@
 //   2. .env file banao (.env.example dekho)
 //   3. node bot-server.js
 //
-// Sirf text messages ka jawab deta hai. Delivery receipts / status updates ignore karta hai.
+// Text + photo/video/sticker ka jawab deta hai. Delivery receipts / status
+// updates ignore karta hai. Audio/document ka jawab nahi deta.
 
 const express = require('express');
 
@@ -45,17 +46,20 @@ function cancelPending(customerWaId) {
   }
 }
 
-function scheduleReply(customerWaId, text) {
+// replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
+function scheduleReply(customerWaId, text, replyOverride) {
   cancelPending(customerWaId); // purana pending jawab hatao (naye message ka jawab dena hai)
   const timer = setTimeout(async () => {
     pendingReplies.delete(customerWaId);
-    const reply = getReply(text);
+    const reply = replyOverride || getReply(text);
     if (reply) {
       await sendWhatsAppMessage(customerWaId, reply);
     }
   }, HUMAN_REPLY_WAIT_MS);
   pendingReplies.set(customerWaId, { timer, text });
   console.log('Customer message mila, bot 1 minute rukega:', customerWaId);
+  // Customer ne kya kaha — log mein, taake Imran baad mein dekh kar theek kar sake
+  if (text) console.log('Customer ne kaha:', customerWaId, text);
 }
 
 // ------------------------------------------------------------------
@@ -71,7 +75,16 @@ function has(t, ...words) {
   return words.some((w) => t.includes(' ' + w + ' ') || t.includes(w));
 }
 
+// Imran ke diye hue khaas jawab (6 Dec 2026)
+const SHORT_REPLY = 'G, bolain, main aap ke liye hoon yahan';
+const MEDIA_REPLY = 'Photos/video delete na karo, Imran busy hai, jab free hota hai to dekh lega.';
+
 function getReply(rawText) {
+  const raw = String(rawText || '');
+  // Sirf emoji / nishan — koi lafz nahi (jaise 👍 ya 😊)
+  if (raw.trim() && !/[a-z0-9\u0600-\u06FF]/i.test(raw)) {
+    return SHORT_REPLY;
+  }
   const t = normalize(rawText);
   if (!t.trim()) return null;
 
@@ -79,11 +92,21 @@ function getReply(rawText) {
   if (has(t, 'assalam', 'aslam', 'aoa', 'salam')) {
     return 'Walaikum Salam';
   }
-  if (has(t, 'kaise ho', 'kese ho', 'kesy ho', 'kaisy ho', 'kya haal', 'haal chaal', 'kaisa ho', 'kaisi ho')) {
-    return 'Alhamdulillah, aap kaise ho?';
+  // Haal poochna — Imran ke lafz (6 Dec 2026)
+  if (has(t, 'kaise ho', 'kese ho', 'kesy ho', 'kaisy ho', 'kya haal', 'haal chaal', 'kaisa ho', 'kaisi ho', 'suna')) {
+    return 'Alhamdulillah main theek, aap sunao';
   }
   if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe')) {
-    return 'Kuch nahi, aap kya kar rahe ho?';
+    return 'Bas, itna kuch nahi';
+  }
+  // Kahan ho — Imran ke lafz (6 Dec 2026). NOTE: yeh jawab batata hai ke
+  // assistant baat kar raha hai (Imran ne khud yeh likhwaya hai).
+  if (has(t, 'kahan ho', 'kidhar ho')) {
+    return 'Main Imran ka assistant baat kar raha hoon. Imran busy hai, jab free hota hai to wo aap ko bata dega, ya aap call kar lo emergency hai to.';
+  }
+  // Hlo / hello / hi — chhota sa greeting
+  if (has(t, ' hlo ', ' hello ', ' hi ', ' hey ', ' hy ')) {
+    return SHORT_REPLY;
   }
 
   // --- Shukriya / Alvida (chhota izafa — Imran chahe to hata sakta hai) ---
@@ -126,6 +149,12 @@ function getReply(rawText) {
   }
   if (has(t, 'kab', 'timing', 'kis waqt', 'aa sakte', 'aao ge', 'kab aao', 'kab aao ge', 'time')) {
     return 'Main shaam ko aata hoon.';
+  }
+
+  // --- Ek-do lafz (jaise "ok", "theek hai") — koi khaas rule na laga ho to ---
+  const wordCount = t.trim().split(/\s+/).filter(Boolean).length;
+  if (wordCount <= 2) {
+    return SHORT_REPLY;
   }
 
   // --- Fallback rules (Imran ke diye hue) ---
@@ -208,7 +237,17 @@ app.post('/webhook', async (req, res) => {
         }
         continue;
       }
-      if (msg.type !== 'text') continue; // sirf text ka jawab
+      // Photo/video bheje to Imran ke lafz (6 Dec 2026) — delete na karein
+      if (msg.type === 'image' || msg.type === 'video') {
+        scheduleReply(digitsOnly(msg.from), '', MEDIA_REPLY);
+        continue;
+      }
+      // Sticker bheje to chhota sa jawab
+      if (msg.type === 'sticker') {
+        scheduleReply(digitsOnly(msg.from), '', SHORT_REPLY);
+        continue;
+      }
+      if (msg.type !== 'text') continue; // audio/document waghera ka jawab nahi
       scheduleReply(digitsOnly(msg.from), msg.text && msg.text.body);
     }
   } catch (err) {
@@ -222,4 +261,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY };
