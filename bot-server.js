@@ -8,8 +8,9 @@
 //   2. .env file banao (.env.example dekho)
 //   3. node bot-server.js
 //
-// Text + photo/video/sticker ka jawab deta hai. Delivery receipts / status
-// updates ignore karta hai. Audio/document ka jawab nahi deta.
+// Text + photo/video/sticker/voice note ka jawab deta hai. Delivery
+// receipts / status updates ignore karta hai. Document/location waghera
+// ka jawab nahi deta.
 
 const express = require('express');
 
@@ -78,6 +79,7 @@ function has(t, ...words) {
 // Imran ke diye hue khaas jawab (6 Dec 2026)
 const SHORT_REPLY = 'G, bolain, main aap ke liye hoon yahan';
 const MEDIA_REPLY = 'Photos/video delete na karo, Imran busy hai, jab free hota hai to dekh lega.';
+const VOICE_REPLY = 'Voice delete na karo, Imran busy hai, jab free hota hai to reply karta hai, agar emergency hai to call kar lo.';
 
 function getReply(rawText) {
   const raw = String(rawText || '');
@@ -247,7 +249,12 @@ app.post('/webhook', async (req, res) => {
         scheduleReply(digitsOnly(msg.from), '', SHORT_REPLY);
         continue;
       }
-      if (msg.type !== 'text') continue; // audio/document waghera ka jawab nahi
+      // Voice note aaye to Imran ke lafz (6 Dec 2026) — delete na karein
+      if (msg.type === 'audio') {
+        scheduleReply(digitsOnly(msg.from), '', VOICE_REPLY);
+        continue;
+      }
+      if (msg.type !== 'text') continue; // document/location waghera ka jawab nahi
       scheduleReply(digitsOnly(msg.from), msg.text && msg.text.body);
     }
   } catch (err) {
@@ -261,4 +268,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY };
