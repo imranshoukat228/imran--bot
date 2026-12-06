@@ -22,14 +22,14 @@ const PORT = process.env.PORT || 3000;
 
 // ------------------------------------------------------------------
 // Coexistence — bot + Imran, ek hi number (03059697106)
-// Customer ka message aate hi foran jawab NAHI dete — pehle 2 minute
+// Customer ka message aate hi foran jawab NAHI dete — pehle 1 minute
 // rukte hain. Agar is beech Imran WhatsApp Business app se jawab de de,
 // to Meta us ka bheja hua message webhook par echo karta hai — us se
 // pata chal jata hai ke Imran ne khud jawab de diya, aur bot khamosh
-// rehta hai (double reply nahi hota). Agar 2 minute mein Imran ne jawab
+// rehta hai (double reply nahi hota). Agar 1 minute mein Imran ne jawab
 // na diya, to bot jawab bhej deta hai.
 const BUSINESS_NUMBER = (process.env.BUSINESS_NUMBER || '923059697106').replace(/\D/g, '');
-const HUMAN_REPLY_WAIT_MS = parseInt(process.env.HUMAN_REPLY_WAIT_MS || '120000', 10);
+const HUMAN_REPLY_WAIT_MS = parseInt(process.env.HUMAN_REPLY_WAIT_MS || '60000', 10);
 const pendingReplies = new Map(); // customer number -> { timer, text }
 
 function digitsOnly(n) {
@@ -55,7 +55,7 @@ function scheduleReply(customerWaId, text) {
     }
   }, HUMAN_REPLY_WAIT_MS);
   pendingReplies.set(customerWaId, { timer, text });
-  console.log('Customer message mila, bot 2 minute rukega:', customerWaId);
+  console.log('Customer message mila, bot 1 minute rukega:', customerWaId);
 }
 
 // ------------------------------------------------------------------
