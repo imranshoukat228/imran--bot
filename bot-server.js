@@ -30,6 +30,12 @@ const PORT = process.env.PORT || 3000;
 // pata chal jata hai ke Imran ne khud jawab de diya, aur bot khamosh
 // rehta hai (double reply nahi hota). Agar 1 minute mein Imran ne jawab
 // na diya, to bot jawab bhej deta hai.
+//
+// Aur: jab Imran kisi chat mein khud jawab de de, to bot us chat mein
+// 2 ghante tak dobara message nahi karta — Imran khud baat sambhal raha
+// hota hai. 2 ghante baad bot dobara normal jawab dene lagta hai.
+// (Imran ne 8 Dec 2026 ko kaha: "jab main reply dy doo kisy ko tu wo
+// dobara isy message na kray".)
 const BUSINESS_NUMBER = (process.env.BUSINESS_NUMBER || '923059697106').replace(/\D/g, '');
 const HUMAN_REPLY_WAIT_MS = parseInt(process.env.HUMAN_REPLY_WAIT_MS || '60000', 10);
 const pendingReplies = new Map(); // customer number -> { timer, text }
@@ -47,9 +53,43 @@ function cancelPending(customerWaId) {
   }
 }
 
+// Imran ne khud jawab de diya — us chat mein bot kitni der khamosh rahe?
+// Default 2 ghante. Railway Variables mein HUMAN_COOLDOWN_MS (millisecond)
+// se badla ja sakta hai, baghair code change kiye.
+const HUMAN_COOLDOWN_MS = parseInt(process.env.HUMAN_COOLDOWN_MS || '7200000', 10);
+const humanHandled = new Map(); // customer number -> Imran ke aakhri jawab ka time (ms)
+
+function markHumanReply(customerWaId) {
+  const id = digitsOnly(customerWaId);
+  humanHandled.set(id, Date.now());
+  console.log('Imran ne khud jawab de diya — bot is chat mein 2 ghante khamosh rahega:', id);
+}
+
+// Kya bot ko is customer ko abhi jawab dena chahiye? Imran ke jawab ke
+// 2 ghante ke andar ho to nahi — Imran khud baat sambhal raha hai.
+function isHumanQuiet(customerWaId, now) {
+  const id = digitsOnly(customerWaId);
+  const last = humanHandled.get(id);
+  if (!last) return false;
+  const t = now || Date.now();
+  if (t - last >= HUMAN_COOLDOWN_MS) {
+    humanHandled.delete(id); // waqt guzar gaya — bot dobara bolega
+    return false;
+  }
+  return true;
+}
+
 // replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
 function scheduleReply(customerWaId, text, replyOverride) {
-  cancelPending(customerWaId); // purana pending jawab hatao (naye message ka jawab dena hai)
+  const id = digitsOnly(customerWaId);
+  // Imran ne is chat mein khud jawab diya tha (2 ghante ke andar) —
+  // bot dobara message na kare. Imran khud baat sambhal raha hai.
+  if (isHumanQuiet(id)) {
+    console.log('Imran ne is chat mein khud jawab diya tha — bot khamosh rahega:', id);
+    if (text) console.log('Customer ne kaha:', id, text);
+    return;
+  }
+  cancelPending(id); // purana pending jawab hatao (naye message ka jawab dena hai)
   const timer = setTimeout(async () => {
     pendingReplies.delete(customerWaId);
     const reply = replyOverride || getReply(text);
@@ -233,9 +273,13 @@ app.post('/webhook', async (req, res) => {
         const recipient = contacts[0] && contacts[0].wa_id;
         if (recipient) {
           cancelPending(digitsOnly(recipient));
+          markHumanReply(digitsOnly(recipient));
         } else {
           // Kis customer ko jawab diya, pata na chale to sab pending rok do
-          [...pendingReplies.keys()].forEach((id) => cancelPending(id));
+          [...pendingReplies.keys()].forEach((id) => {
+            cancelPending(id);
+            markHumanReply(id);
+          });
         }
         continue;
       }
@@ -268,4 +312,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS };
