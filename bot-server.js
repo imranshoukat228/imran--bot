@@ -124,6 +124,73 @@ async function askGemini(question) {
   }
 }
 
+// Voice note sunna (8 Dec 2026 — Imran ki farmaish): Meta se audio
+// download karo, Gemini se Roman Urdu mein transcribe karwao. Sirf
+// transcript wapas deta hai — jawab getReply / AI se milta hai, taake
+// personal/knowledge wala rule voice par bhi waisa hi lage jaisa text par.
+// Sun na sake (key na ho, download fail, Gemini khamosh) to null — tab
+// purana VOICE_REPLY jata hai ("Voice delete na karo...").
+async function transcribeVoice(mediaId) {
+  if (!WHATSAPP_TOKEN || !GEMINI_API_KEY) return null;
+  try {
+    const metaRes = await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, {
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+    });
+    const meta = await metaRes.json();
+    if (!meta || !meta.url) return null;
+    const audioRes = await fetch(meta.url, {
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+    });
+    if (!audioRes.ok) return null;
+    const buf = Buffer.from(await audioRes.arrayBuffer());
+    if (!buf.length) return null;
+    const text = await askGeminiAudio(buf.toString('base64'), 'audio/ogg');
+    return text ? text.trim() : null;
+  } catch (err) {
+    console.error('Voice transcribe error:', err && err.message);
+    return null;
+  }
+}
+
+// Gemini se audio transcribe karwana (gemini-2.5-flash audio samajhta hai).
+// Key na ho to null — bilkul askGemini ki tarah.
+async function askGeminiAudio(base64, mimeType) {
+  if (!GEMINI_API_KEY) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: 'Transcribe this voice note exactly as spoken. If the speaker speaks Urdu, write the transcription in Roman Urdu (Urdu written in English letters). Return ONLY the transcription, nothing else.' },
+              { inlineData: { mimeType: mimeType || 'audio/ogg', data: base64 } },
+            ],
+          }],
+          generationConfig: { maxOutputTokens: 500, temperature: 0 },
+        }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    const data = await res.json();
+    if (!res.ok) {
+      console.error('Gemini audio error:', res.status, JSON.stringify(data).slice(0, 300));
+      return null;
+    }
+    const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    const text = parts.map((p) => p.text || '').join('').trim();
+    return text || null;
+  } catch (err) {
+    console.error('Gemini audio error:', err && err.message);
+    return null;
+  }
+}
+
 // replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
 function scheduleReply(customerWaId, text, replyOverride) {
   const id = digitsOnly(customerWaId);
@@ -359,9 +426,18 @@ app.post('/webhook', async (req, res) => {
         scheduleReply(digitsOnly(msg.from), '', SHORT_REPLY);
         continue;
       }
-      // Voice note aaye to Imran ke lafz (6 Dec 2026) — delete na karein
+      // Voice note aaye to pehle suno (8 Dec 2026) — Gemini se transcribe
+      // karwao, phir transcript par wahi jawab jo text par milta (personal /
+      // knowledge / FAQ). Sun na sake to Imran ke lafz (6 Dec 2026).
       if (msg.type === 'audio') {
-        scheduleReply(digitsOnly(msg.from), '', VOICE_REPLY);
+        const mediaId = msg.audio && msg.audio.id;
+        const heard = mediaId ? await transcribeVoice(mediaId) : null;
+        if (heard) {
+          console.log('Voice note suna:', digitsOnly(msg.from), heard);
+          scheduleReply(digitsOnly(msg.from), heard);
+        } else {
+          scheduleReply(digitsOnly(msg.from), '', VOICE_REPLY);
+        }
         continue;
       }
       if (msg.type !== 'text') continue; // document/location waghera ka jawab nahi
@@ -378,4 +454,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, UNKNOWN_QUESTION_REPLY };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, UNKNOWN_QUESTION_REPLY };
