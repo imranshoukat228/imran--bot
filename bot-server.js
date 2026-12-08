@@ -89,7 +89,7 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const GEMINI_TIMEOUT_MS = 20000;
 const UNKNOWN_QUESTION_REPLY = 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
 
-const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
+const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Answer ANY question about knowledge — animals, livestock, farming, veterinary care, or general knowledge — fully and helpfully. But if the question is personal about Imran — what he is doing right now, where he is, where he is going — do NOT answer it; reply exactly: "Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon." Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
 
 async function askGemini(question) {
   if (!GEMINI_API_KEY) return null;
@@ -171,6 +171,9 @@ function has(t, ...words) {
 const SHORT_REPLY = 'G, bolain, main aap ke liye hoon yahan';
 const MEDIA_REPLY = 'Photos/video delete na karo, Imran busy hai, jab free hota hai to dekh lega.';
 const VOICE_REPLY = 'Voice delete na karo, Imran busy hai, jab free hota hai to reply karta hai, agar emergency hai to call kar lo.';
+// Personal sawal (Imran kya kar raha hai / kahan ja raha hai) — 8 Dec 2026:
+// AI ko nahi, sirf yahi jawab. Imran ne khud yeh likhwaya hai.
+const PERSONAL_REPLY = 'Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon.';
 
 function getReply(rawText) {
   const raw = String(rawText || '');
@@ -189,8 +192,14 @@ function getReply(rawText) {
   if (has(t, 'kaise ho', 'kese ho', 'kesy ho', 'kaisy ho', 'kya haal', 'haal chaal', 'kaisa ho', 'kaisi ho', 'suna')) {
     return 'Alhamdulillah main theek, aap sunao';
   }
+  // Kya kar rahe ho — personal sawal (8 Dec 2026, Imran ki hidayat):
+  // pehle yeh "Bas, itna kuch nahi" tha, ab personal wala jawab.
   if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe')) {
-    return 'Bas, itna kuch nahi';
+    return PERSONAL_REPLY;
+  }
+  // Kahan ja rahe ho — personal sawal (8 Dec 2026)
+  if (has(t, 'kahan ja rahe', 'kidhar ja rahe', 'kahan jaa rahe', 'kidhar jaa rahe', 'kahan ja rhe', 'kidhar ja rhe')) {
+    return PERSONAL_REPLY;
   }
   // Kahan ho — Imran ke lafz (6 Dec 2026). NOTE: yeh jawab batata hai ke
   // assistant baat kar raha hai (Imran ne khud yeh likhwaya hai).
@@ -261,8 +270,10 @@ function getReply(rawText) {
   if (looksLikeQuestion) {
     return UNKNOWN_QUESTION_REPLY;
   }
-  // Samajh na aaye -> dobara batao
-  return 'Yar samajh nahi aayi, dobara batao';
+  // Samajh na aaye (8 Dec 2026 — "samajh nahi aayi, dobara batao" wala jawab
+  // Imran ne cancel kar diya): pehle AI se poochho; AI na bataye to sorry
+  // wala jawab (timer mein hota hai).
+  return UNKNOWN_QUESTION_REPLY;
 }
 
 // ------------------------------------------------------------------
