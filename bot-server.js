@@ -85,11 +85,15 @@ function isHumanQuiet(customerWaId, now) {
 // aur sorry wala jawab jata hai (pehle jaisa). Key Railway Variables mein
 // GEMINI_API_KEY ke naam se dalni hai — kabhi chat mein mat bhejo.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+// 8 Dec 2026: Google ne gemini-2.5-flash naye users ke liye band kar diya
+// (har call 404 par fail ho rahi thi) — Google khud gemini-3.5-flash-lite
+// istemal karne ko kehta hai. Railway Variables mein GEMINI_MODEL se
+// badla ja sakta hai, baghair code change kiye.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = 20000;
 const UNKNOWN_QUESTION_REPLY = 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
 
-const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Answer ANY question about knowledge — animals, livestock, farming, veterinary care, or general knowledge — fully and helpfully. But if the question is personal about Imran — what he is doing right now, where he is, where he is going — do NOT answer it; reply exactly: "Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon." Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
+const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Answer ANY question about knowledge — animals, livestock, farming, veterinary care, or general knowledge — fully and helpfully. For animal-health questions, give general guidance (possible causes, what to check first, when to call a vet) without inventing any medicine dose; if a dose is needed, say Imran will check the pack label and tell them. But if the question is personal about Imran — what he is doing right now, where he is, where he is going — do NOT answer it; reply exactly: "Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon." Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
 
 async function askGemini(question) {
   if (!GEMINI_API_KEY) return null;
@@ -261,7 +265,12 @@ function getReply(rawText) {
   }
   // Kya kar rahe ho — personal sawal (8 Dec 2026, Imran ki hidayat):
   // pehle yeh "Bas, itna kuch nahi" tha, ab personal wala jawab.
-  if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe')) {
+  // Spellings: "kr rhaa / kar rha / kr raha" bhi (screenshot 8 Dec 2026).
+  if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe', 'kya kr rha', 'kya kar rha', 'kia kr rha', 'kia kar rha', 'kya kr raha', 'kia kr raha')) {
+    return PERSONAL_REPLY;
+  }
+  // Aj kya kya kiya — personal sawal (8 Dec 2026, screenshot se)
+  if (has(t, 'aj kya kya', 'aaj kya kya', 'aj kya kia', 'aaj kya kia', 'aj kya kiya', 'aaj kya kiya')) {
     return PERSONAL_REPLY;
   }
   // Kahan ja rahe ho — personal sawal (8 Dec 2026)
@@ -454,4 +463,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, UNKNOWN_QUESTION_REPLY };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, GEMINI_MODEL, UNKNOWN_QUESTION_REPLY };
