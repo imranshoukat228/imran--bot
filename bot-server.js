@@ -146,6 +146,10 @@ function getReply(rawText) {
   if (has(t, 'kahan ho', 'kidhar ho')) {
     return 'Main Imran ka assistant baat kar raha hoon. Imran busy hai, jab free hota hai to wo aap ko bata dega, ya aap call kar lo emergency hai to.';
   }
+  // Apna taaruf — Imran ke lafz (8 Dec 2026): "Main Imran ka assistant hoon."
+  if (has(t, 'kon ho', 'kon hai', 'kon hain', 'kaun ho', 'tum kon', 'aap kon', 'ap kon', 'tera naam', 'tumhara naam', 'apna naam', 'naam kya', 'who are you', 'your name')) {
+    return 'Main Imran ka assistant hoon.';
+  }
   // Hlo / hello / hi — chhota sa greeting
   if (has(t, ' hlo ', ' hello ', ' hi ', ' hey ', ' hy ')) {
     return SHORT_REPLY;
@@ -199,12 +203,12 @@ function getReply(rawText) {
     return SHORT_REPLY;
   }
 
-  // --- Fallback rules (Imran ke diye hue) ---
-  // Sawal jaisa lage lekin jawab na pata ho -> "busy" wala jawab
+  // --- Fallback rules (Imran ke diye hue, 8 Dec 2026) ---
+  // Sawal jaisa lage lekin jawab na pata ho -> sorry + "Imran aa kar clear kar de ga"
   const questionWords = ['kya', 'kab', 'kitna', 'kitne', 'kaise', 'kese', 'kahan', 'kon', 'kyun', 'kis'];
   const looksLikeQuestion = rawText.includes('?') || questionWords.some((w) => t.includes(' ' + w + ' '));
   if (looksLikeQuestion) {
-    return 'Yar naraz na ho, Imran abhi busy hai, thori der baad dobara message karna ya call kar lena';
+    return 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
   }
   // Samajh na aaye -> dobara batao
   return 'Yar samajh nahi aayi, dobara batao';
