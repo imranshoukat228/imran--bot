@@ -79,6 +79,51 @@ function isHumanQuiet(customerWaId, now) {
   return true;
 }
 
+// AI jawab (Google Gemini, free) — 8 Dec 2026, Imran ki farmaish:
+// "jasa question ay... AI robot sy jo be question kya jata wo ans dy data"
+// Script ko jawab na aaye to AI se poochho. Key na ho to AI band rehta hai
+// aur sorry wala jawab jata hai (pehle jaisa). Key Railway Variables mein
+// GEMINI_API_KEY ke naam se dalni hai — kabhi chat mein mat bhejo.
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_TIMEOUT_MS = 20000;
+const UNKNOWN_QUESTION_REPLY = 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
+
+const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
+
+async function askGemini(question) {
+  if (!GEMINI_API_KEY) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: GEMINI_SYSTEM_PROMPT }] },
+          contents: [{ parts: [{ text: String(question || '') }] }],
+          generationConfig: { maxOutputTokens: 200, temperature: 0.7 },
+        }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    const data = await res.json();
+    if (!res.ok) {
+      console.error('Gemini error:', res.status, JSON.stringify(data).slice(0, 300));
+      return null;
+    }
+    const parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+    const text = parts.map((p) => p.text || '').join('').trim();
+    return text || null;
+  } catch (err) {
+    console.error('Gemini error:', err && err.message);
+    return null;
+  }
+}
+
 // replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
 function scheduleReply(customerWaId, text, replyOverride) {
   const id = digitsOnly(customerWaId);
@@ -92,7 +137,13 @@ function scheduleReply(customerWaId, text, replyOverride) {
   cancelPending(id); // purana pending jawab hatao (naye message ka jawab dena hai)
   const timer = setTimeout(async () => {
     pendingReplies.delete(customerWaId);
-    const reply = replyOverride || getReply(text);
+    let reply = replyOverride || getReply(text);
+    // Script ko jawab na aaye (sawal lekin koi rule nahi) to AI se poochho.
+    // Key na ho ya AI jawab na de to sorry wala jawab hi jata hai.
+    if (!replyOverride && reply === UNKNOWN_QUESTION_REPLY) {
+      const aiReply = await askGemini(text);
+      if (aiReply) reply = aiReply;
+    }
     if (reply) {
       await sendWhatsAppMessage(customerWaId, reply);
     }
@@ -208,7 +259,7 @@ function getReply(rawText) {
   const questionWords = ['kya', 'kab', 'kitna', 'kitne', 'kaise', 'kese', 'kahan', 'kon', 'kyun', 'kis'];
   const looksLikeQuestion = rawText.includes('?') || questionWords.some((w) => t.includes(' ' + w + ' '));
   if (looksLikeQuestion) {
-    return 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
+    return UNKNOWN_QUESTION_REPLY;
   }
   // Samajh na aaye -> dobara batao
   return 'Yar samajh nahi aayi, dobara batao';
@@ -316,4 +367,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS };
+module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, UNKNOWN_QUESTION_REPLY };
