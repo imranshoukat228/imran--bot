@@ -216,8 +216,8 @@ async function askGeminiAudio(base64, mimeType) {
 // (8 Dec 2026 — Imran ki farmaish): customer delete-for-everyone kar
 // de to bhi copy bachi rahe. WhatsApp ki chat/gallery ke andar bot
 // nahi rakh sakta — is liye alag jagah (Cloudinary, free account)
-// save hota hai: photo/video/voice file, aur text ek hi chat-log
-// file mein. Yeh jawab par koi asar nahi dalta — archive fail bhi ho
+// save hota hai: photo/video/voice file, aur har text message ki apni
+// .txt file. Yeh jawab par koi asar nahi dalta — archive fail bhi ho
 // jaye to bot ka jawab waisa hi jata hai jaisa pehle.
 // Cloud Name aur unsigned preset public hote hain (client-side upload
 // ke liye bane hain) — in mein koi secret nahi. API secret kabhi nahi
@@ -230,18 +230,22 @@ const MIME_EXT = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
   'video/mp4': 'mp4', 'video/3gpp': '3gp',
   'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
-  'application/pdf': 'pdf',
+  'application/pdf': 'pdf', 'text/plain': 'txt',
 };
 
 function cloudinaryUploadUrl(resourceType) {
   return `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType || 'auto'}/upload`;
 }
 
-// File ka naam: tareekh_waqt_number-kind.ext (jaise 2026-12-08_19-40_7106_image.jpg)
+// File ka naam: tareekh_waqt-number-kind.ext
+// (jaise 2026-12-08_19-40-32-123_7106_image.jpg). Waqt millisecond tak
+// is liye hai ke do file ka naam kabhi aik jaisa na ho — unsigned
+// upload mein overwrite hamesha false hota hai, is liye purani file
+// wapas milti, nayi save nahi hoti.
 function archiveFileName(senderWaId, kind, mimeType, date) {
   const d = date || new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, '0')}`;
   const ext = MIME_EXT[mimeType] || 'bin';
   const tail = digitsOnly(senderWaId).slice(-4);
   return `${stamp}_${tail}_${kind}.${ext}`;
@@ -261,8 +265,13 @@ async function uploadToCloudinary(buffer, fileName, resourceType) {
     form.append('file', new Blob([buffer]), fileName);
     form.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
     form.append('folder', CLOUDINARY_FOLDER);
-    form.append('overwrite', 'true');
-    form.append('invalidate', 'true');
+    // NOTE (8 Dec 2026): unsigned upload mein 'overwrite' aur 'invalidate'
+    // bhejna mana hai — Cloudinary 400 de deta hai ("Overwrite parameter
+    // is not allowed when using unsigned upload"). Is liye yeh do
+    // parameter yahan bilkul nahi bhejte. Har file ka naam waise bhi
+    // millisecond tak unique hota hai, is liye overwrite ki zaroorat
+    // nahi. (Pehla version yeh do parameter bhejta tha — 8 Dec 2026
+    // 19:55-19:56 ki teenon upload isi wajah se fail hui thin.)
     const res = await fetch(cloudinaryUploadUrl(resourceType), { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok || !data.secure_url) {
@@ -293,33 +302,21 @@ async function archiveMedia(senderWaId, mediaId, kind, mimeType) {
   await archiveBuffer(senderWaId, buf, kind, mimeType);
 }
 
-// Text save karna — ek hi chat-log.txt file (Cloudinary raw). Pehli dafa
-// purani log load kar leta hai; har message par line jod kar poori file
-// dobara upload hoti hai. Aik ke baad aik (queue) — taake do message aik
-// saath aayen to koi line ghum na jaye.
-let chatLogText = '';
-let chatLogLoaded = null;
-function ensureChatLogLoaded() {
-  if (!chatLogLoaded) {
-    chatLogLoaded = (async () => {
-      try {
-        const res = await fetch(`https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/raw/upload/${CLOUDINARY_FOLDER}/chat-log.txt`);
-        if (res.ok) chatLogText = await res.text();
-      } catch (err) { /* pehli dafa — log abhi bana nahi */ }
-    })();
-  }
-  return chatLogLoaded;
-}
-let chatLogQueue = Promise.resolve();
-function archiveText(senderWaId, text) {
-  chatLogQueue = chatLogQueue.then(async () => {
-    await ensureChatLogLoaded();
+// Text save karna — har message ki apni chhoti .txt file (Cloudinary
+// raw). Aik hi chat-log.txt dobara upload nahi ho sakti: unsigned
+// upload mein overwrite hamesha false hota hai, is liye doosri dafa
+// purani file hi wapas milti, nayi line save nahi hoti. Har message
+// ki file ka naam tareekh + waqt (millisecond) + number se unique
+// hota hai, is liye koi message ghumta nahi.
+async function archiveText(senderWaId, text) {
+  try {
     const line = formatLogLine(senderWaId, text);
-    chatLogText = chatLogText ? chatLogText + '\n' + line : line;
-    const url = await uploadToCloudinary(Buffer.from(chatLogText, 'utf8'), 'chat-log.txt', 'raw');
+    const fileName = archiveFileName(senderWaId, 'text', 'text/plain');
+    const url = await uploadToCloudinary(Buffer.from(line + '\n', 'utf8'), fileName, 'raw');
     if (url) console.log('Archive: text save ho gaya:', senderWaId);
-  }).catch((err) => console.error('Archive text error:', err && err.message));
-  return chatLogQueue;
+  } catch (err) {
+    console.error('Archive text error:', err && err.message);
+  }
 }
 
 // replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
