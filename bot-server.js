@@ -287,10 +287,10 @@ function getReply(rawText) {
   if (has(t, 'kahan ho', 'kidhar ho')) {
     return BUSY_REPLY;
   }
-  // Apna taaruf — personal sawal (8 Dec 2026 — pehle "Main Imran ka assistant
-  // hoon." tha, Imran ne badal kar sirf busy wala kar diya).
+  // Apna taaruf — Imran ke lafz (8 Dec 2026): "Main Imran ka assistant hoon."
+  // (19:29 — Imran ne kaha tum-kon-ho ka jawab yahi rahe; busy wala nahi.)
   if (has(t, 'kon ho', 'kon hai', 'kon hain', 'kaun ho', 'tum kon', 'aap kon', 'ap kon', 'tera naam', 'tumhara naam', 'apna naam', 'naam kya', 'who are you', 'your name')) {
-    return BUSY_REPLY;
+    return 'Main Imran ka assistant hoon.';
   }
   // Hlo / hello / hi — (8 Dec 2026 — "G, bolain" band, ab busy wala jawab)
   if (has(t, ' hlo ', ' hello ', ' hi ', ' hey ', ' hy ')) {
