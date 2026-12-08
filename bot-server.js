@@ -91,9 +91,12 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 // badla ja sakta hai, baghair code change kiye.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = 20000;
+// Andaruni nishan (8 Dec 2026): getReply yeh tab deta hai jab AI se poochhna
+// ho — customer ko yeh kabhi nahi jata; timer isay AI ke jawab ya BUSY_REPLY
+// se badal deta hai. Is liye is ki wording ab koi ahmiyat nahi rakhti.
 const UNKNOWN_QUESTION_REPLY = 'Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga.';
 
-const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Answer ANY question about knowledge — animals, livestock, farming, veterinary care, or general knowledge — fully and helpfully. For animal-health questions, give general guidance (possible causes, what to check first, when to call a vet) without inventing any medicine dose; if a dose is needed, say Imran will check the pack label and tell them. But if the question is personal about Imran — what he is doing right now, where he is, where he is going — do NOT answer it; reply exactly: "Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon." Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Sorry, mujhe is ka jawab nahi pata. Imran abhi busy hai, wo aa kar aap ko clear kar de ga."';
+const GEMINI_SYSTEM_PROMPT = 'You are Imran\'s assistant on WhatsApp for "Imran Dairy & Livestock" in Karor Lal Esan, Layyah, Pakistan. Imran is a livestock assistant (LAD). Answer in Roman Urdu (Urdu written in English letters), short (1-2 lines), friendly and simple. Facts you may use: fees Rs 1,000; service in the evening (shaam); area Karor Lal Esan and nearby villages in Layyah; vaccination twice a year (FMD, HS, BQ); deworming every 3 months; AI training completes June 2027. If asked who you are, say you are Imran\'s assistant. Never claim to be Imran. Answer ANY question about knowledge — animals, livestock, farming, veterinary care, or general knowledge — fully and helpfully. For animal-health questions, give general guidance (possible causes, what to check first, when to call a vet) without inventing any medicine dose; if a dose is needed, say Imran will check the pack label and tell them. But if the question is personal about Imran — what he is doing right now, where he is, where he is going — do NOT answer it; reply exactly: "Imran abhi busy hai, jab free hota hai to reply karta hai." Never invent fees, timings, or medicine doses. If you do not know the answer, reply exactly: "Imran abhi busy hai, jab free hota hai to reply karta hai."';
 
 async function askGemini(question) {
   if (!GEMINI_API_KEY) return null;
@@ -209,11 +212,12 @@ function scheduleReply(customerWaId, text, replyOverride) {
   const timer = setTimeout(async () => {
     pendingReplies.delete(customerWaId);
     let reply = replyOverride || getReply(text);
-    // Script ko jawab na aaye (sawal lekin koi rule nahi) to AI se poochho.
-    // Key na ho ya AI jawab na de to sorry wala jawab hi jata hai.
+    // Script ko jawab na aaye to AI se poochho. AI jawab na de to busy wala
+    // jawab jata hai — sorry wala jawab ab customer ko nahi jata (8 Dec 2026).
+    // UNKNOWN_QUESTION_REPLY sirf andaruni nishan hai (AI bulane ke liye).
     if (!replyOverride && reply === UNKNOWN_QUESTION_REPLY) {
       const aiReply = await askGemini(text);
-      if (aiReply) reply = aiReply;
+      reply = aiReply || BUSY_REPLY;
     }
     if (reply) {
       await sendWhatsAppMessage(customerWaId, reply);
@@ -239,18 +243,18 @@ function has(t, ...words) {
 }
 
 // Imran ke diye hue khaas jawab (6 Dec 2026)
-const SHORT_REPLY = 'G, bolain, main aap ke liye hoon yahan';
 const MEDIA_REPLY = 'Photos/video delete na karo, Imran busy hai, jab free hota hai to dekh lega.';
 const VOICE_REPLY = 'Voice delete na karo, Imran busy hai, jab free hota hai to reply karta hai, agar emergency hai to call kar lo.';
-// Personal sawal (Imran kya kar raha hai / kahan ja raha hai) — 8 Dec 2026:
-// AI ko nahi, sirf yahi jawab. Imran ne khud yeh likhwaya hai.
-const PERSONAL_REPLY = 'Sorry, Imran abhi busy hai, jab aayega to aap ko jawab de de ga. Main Imran ka assistant hoon.';
+// Busy wala jawab (8 Dec 2026, Imran ki hidayat): personal sawal ho ya koi
+// baat samajh na aaye — bas yahi ek jawab. "G, bolain, main aap ke liye
+// hoon yahan" wala jawab Imran ne band kar diya.
+const BUSY_REPLY = 'Imran abhi busy hai, jab free hota hai to reply karta hai.';
 
 function getReply(rawText) {
   const raw = String(rawText || '');
   // Sirf emoji / nishan — koi lafz nahi (jaise 👍 ya 😊)
   if (raw.trim() && !/[a-z0-9\u0600-\u06FF]/i.test(raw)) {
-    return SHORT_REPLY;
+    return BUSY_REPLY;
   }
   const t = normalize(rawText);
   if (!t.trim()) return null;
@@ -264,31 +268,33 @@ function getReply(rawText) {
     return 'Alhamdulillah main theek, aap sunao';
   }
   // Kya kar rahe ho — personal sawal (8 Dec 2026, Imran ki hidayat):
-  // pehle yeh "Bas, itna kuch nahi" tha, ab personal wala jawab.
+  // pehle yeh "Bas, itna kuch nahi" tha, phir personal wala, ab sirf busy
+  // wala jawab (8 Dec 2026 — "G, bolain" band, personal + na-samajh → busy).
   // Spellings: "kr rhaa / kar rha / kr raha" bhi (screenshot 8 Dec 2026).
   if (has(t, 'kya kar rahe', 'kya kr rhe', 'kia kar rahe', 'kya kar rhe', 'kya kar raha', 'kia kar rhe', 'kya kr rha', 'kya kar rha', 'kia kr rha', 'kia kar rha', 'kya kr raha', 'kia kr raha')) {
-    return PERSONAL_REPLY;
+    return BUSY_REPLY;
   }
   // Aj kya kya kiya — personal sawal (8 Dec 2026, screenshot se)
   if (has(t, 'aj kya kya', 'aaj kya kya', 'aj kya kia', 'aaj kya kia', 'aj kya kiya', 'aaj kya kiya')) {
-    return PERSONAL_REPLY;
+    return BUSY_REPLY;
   }
   // Kahan ja rahe ho — personal sawal (8 Dec 2026)
   if (has(t, 'kahan ja rahe', 'kidhar ja rahe', 'kahan jaa rahe', 'kidhar jaa rahe', 'kahan ja rhe', 'kidhar ja rhe')) {
-    return PERSONAL_REPLY;
+    return BUSY_REPLY;
   }
-  // Kahan ho — Imran ke lafz (6 Dec 2026). NOTE: yeh jawab batata hai ke
-  // assistant baat kar raha hai (Imran ne khud yeh likhwaya hai).
+  // Kahan ho — personal sawal (8 Dec 2026 — pehle assistant wala jawab tha,
+  // Imran ne badal kar sirf busy wala kar diya).
   if (has(t, 'kahan ho', 'kidhar ho')) {
-    return 'Main Imran ka assistant baat kar raha hoon. Imran busy hai, jab free hota hai to wo aap ko bata dega, ya aap call kar lo emergency hai to.';
+    return BUSY_REPLY;
   }
-  // Apna taaruf — Imran ke lafz (8 Dec 2026): "Main Imran ka assistant hoon."
+  // Apna taaruf — personal sawal (8 Dec 2026 — pehle "Main Imran ka assistant
+  // hoon." tha, Imran ne badal kar sirf busy wala kar diya).
   if (has(t, 'kon ho', 'kon hai', 'kon hain', 'kaun ho', 'tum kon', 'aap kon', 'ap kon', 'tera naam', 'tumhara naam', 'apna naam', 'naam kya', 'who are you', 'your name')) {
-    return 'Main Imran ka assistant hoon.';
+    return BUSY_REPLY;
   }
-  // Hlo / hello / hi — chhota sa greeting
+  // Hlo / hello / hi — (8 Dec 2026 — "G, bolain" band, ab busy wala jawab)
   if (has(t, ' hlo ', ' hello ', ' hi ', ' hey ', ' hy ')) {
-    return SHORT_REPLY;
+    return BUSY_REPLY;
   }
 
   // --- Shukriya / Alvida (chhota izafa — Imran chahe to hata sakta hai) ---
@@ -336,19 +342,21 @@ function getReply(rawText) {
   // --- Ek-do lafz (jaise "ok", "theek hai") — koi khaas rule na laga ho to ---
   const wordCount = t.trim().split(/\s+/).filter(Boolean).length;
   if (wordCount <= 2) {
-    return SHORT_REPLY;
+    return BUSY_REPLY;
   }
 
   // --- Fallback rules (Imran ke diye hue, 8 Dec 2026) ---
-  // Sawal jaisa lage lekin jawab na pata ho -> sorry + "Imran aa kar clear kar de ga"
+  // Sawal jaisa lage lekin jawab na pata ho -> AI se poochho (timer mein).
+  // UNKNOWN_QUESTION_REPLY sirf andaruni nishan hai — customer ko yeh
+  // kabhi nahi jata; AI jawab na de to busy wala jawab jata hai.
   const questionWords = ['kya', 'kab', 'kitna', 'kitne', 'kaise', 'kese', 'kahan', 'kon', 'kyun', 'kis'];
   const looksLikeQuestion = rawText.includes('?') || questionWords.some((w) => t.includes(' ' + w + ' '));
   if (looksLikeQuestion) {
     return UNKNOWN_QUESTION_REPLY;
   }
   // Samajh na aaye (8 Dec 2026 — "samajh nahi aayi, dobara batao" wala jawab
-  // Imran ne cancel kar diya): pehle AI se poochho; AI na bataye to sorry
-  // wala jawab (timer mein hota hai).
+  // Imran ne cancel kar diya; "G, bolain" bhi band): pehle AI se poochho;
+  // AI na bataye to busy wala jawab (timer mein hota hai).
   return UNKNOWN_QUESTION_REPLY;
 }
 
@@ -430,9 +438,9 @@ app.post('/webhook', async (req, res) => {
         scheduleReply(digitsOnly(msg.from), '', MEDIA_REPLY);
         continue;
       }
-      // Sticker bheje to chhota sa jawab
+      // Sticker bheje to busy wala jawab (8 Dec 2026 — "G, bolain" band)
       if (msg.type === 'sticker') {
-        scheduleReply(digitsOnly(msg.from), '', SHORT_REPLY);
+        scheduleReply(digitsOnly(msg.from), '', BUSY_REPLY);
         continue;
       }
       // Voice note aaye to pehle suno (8 Dec 2026) — Gemini se transcribe
@@ -463,4 +471,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, SHORT_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, GEMINI_MODEL, UNKNOWN_QUESTION_REPLY };
+module.exports = { getReply, app, BUSY_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, GEMINI_MODEL, UNKNOWN_QUESTION_REPLY };
