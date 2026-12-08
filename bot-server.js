@@ -137,20 +137,33 @@ async function askGemini(question) {
 // personal/knowledge wala rule voice par bhi waisa hi lage jaisa text par.
 // Sun na sake (key na ho, download fail, Gemini khamosh) to null — tab
 // purana VOICE_REPLY jata hai ("Voice delete na karo...").
-async function transcribeVoice(mediaId) {
-  if (!WHATSAPP_TOKEN || !GEMINI_API_KEY) return null;
+// Meta se koi bhi media (photo/video/voice/document) download karna.
+// transcribeVoice bhi yahi istemal karta hai — ek hi download ka tareeqa.
+async function downloadMetaMedia(mediaId) {
+  if (!WHATSAPP_TOKEN || !mediaId) return null;
   try {
     const metaRes = await fetch(`https://graph.facebook.com/v21.0/${mediaId}`, {
       headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
     });
     const meta = await metaRes.json();
     if (!meta || !meta.url) return null;
-    const audioRes = await fetch(meta.url, {
+    const fileRes = await fetch(meta.url, {
       headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
     });
-    if (!audioRes.ok) return null;
-    const buf = Buffer.from(await audioRes.arrayBuffer());
-    if (!buf.length) return null;
+    if (!fileRes.ok) return null;
+    const buf = Buffer.from(await fileRes.arrayBuffer());
+    return buf.length ? buf : null;
+  } catch (err) {
+    console.error('Media download error:', err && err.message);
+    return null;
+  }
+}
+
+async function transcribeVoice(mediaId, preloadedBuf) {
+  if (!GEMINI_API_KEY) return null;
+  const buf = preloadedBuf || await downloadMetaMedia(mediaId);
+  if (!buf || !buf.length) return null;
+  try {
     const text = await askGeminiAudio(buf.toString('base64'), 'audio/ogg');
     return text ? text.trim() : null;
   } catch (err) {
@@ -196,6 +209,117 @@ async function askGeminiAudio(base64, mimeType) {
     console.error('Gemini audio error:', err && err.message);
     return null;
   }
+}
+
+// ------------------------------------------------------------------
+// Archive — business number par aane wala har message save karna
+// (8 Dec 2026 — Imran ki farmaish): customer delete-for-everyone kar
+// de to bhi copy bachi rahe. WhatsApp ki chat/gallery ke andar bot
+// nahi rakh sakta — is liye alag jagah (Cloudinary, free account)
+// save hota hai: photo/video/voice file, aur text ek hi chat-log
+// file mein. Yeh jawab par koi asar nahi dalta — archive fail bhi ho
+// jaye to bot ka jawab waisa hi jata hai jaisa pehle.
+// Cloud Name aur unsigned preset public hote hain (client-side upload
+// ke liye bane hain) — in mein koi secret nahi. API secret kabhi nahi
+// chahiye, na code mein hai.
+const CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || 'm8pcvqcf';
+const CLOUDINARY_UPLOAD_PRESET = process.env.CLOUDINARY_UPLOAD_PRESET || 'imran-bot-upload';
+const CLOUDINARY_FOLDER = 'imran-bot';
+
+const MIME_EXT = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+  'video/mp4': 'mp4', 'video/3gpp': '3gp',
+  'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
+  'application/pdf': 'pdf',
+};
+
+function cloudinaryUploadUrl(resourceType) {
+  return `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType || 'auto'}/upload`;
+}
+
+// File ka naam: tareekh_waqt_number-kind.ext (jaise 2026-12-08_19-40_7106_image.jpg)
+function archiveFileName(senderWaId, kind, mimeType, date) {
+  const d = date || new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
+  const ext = MIME_EXT[mimeType] || 'bin';
+  const tail = digitsOnly(senderWaId).slice(-4);
+  return `${stamp}_${tail}_${kind}.${ext}`;
+}
+
+// Chat-log ki aik line: [2026-12-08 19:40] 92321xxxxxxx: message text
+function formatLogLine(senderWaId, text, date) {
+  const d = date || new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `[${stamp}] ${digitsOnly(senderWaId)}: ${String(text || '').replace(/\n/g, ' ')}`;
+}
+
+async function uploadToCloudinary(buffer, fileName, resourceType) {
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([buffer]), fileName);
+    form.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+    form.append('folder', CLOUDINARY_FOLDER);
+    form.append('overwrite', 'true');
+    form.append('invalidate', 'true');
+    const res = await fetch(cloudinaryUploadUrl(resourceType), { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok || !data.secure_url) {
+      console.error('Cloudinary upload error:', res.status, JSON.stringify(data).slice(0, 300));
+      return null;
+    }
+    return data.secure_url;
+  } catch (err) {
+    console.error('Cloudinary upload error:', err && err.message);
+    return null;
+  }
+}
+
+// Pehle se download hua media buffer save karna — jawab se alag, chup chaap.
+async function archiveBuffer(senderWaId, buf, kind, mimeType) {
+  try {
+    const url = await uploadToCloudinary(buf, archiveFileName(senderWaId, kind, mimeType), 'auto');
+    if (url) console.log('Archive: media save ho gaya:', senderWaId, kind, url);
+  } catch (err) {
+    console.error('Archive media error:', err && err.message);
+  }
+}
+
+// Media (photo/video/voice/document) save karna — download + upload.
+async function archiveMedia(senderWaId, mediaId, kind, mimeType) {
+  const buf = await downloadMetaMedia(mediaId);
+  if (!buf) { console.log('Archive: media download nahi hua:', senderWaId, kind); return; }
+  await archiveBuffer(senderWaId, buf, kind, mimeType);
+}
+
+// Text save karna — ek hi chat-log.txt file (Cloudinary raw). Pehli dafa
+// purani log load kar leta hai; har message par line jod kar poori file
+// dobara upload hoti hai. Aik ke baad aik (queue) — taake do message aik
+// saath aayen to koi line ghum na jaye.
+let chatLogText = '';
+let chatLogLoaded = null;
+function ensureChatLogLoaded() {
+  if (!chatLogLoaded) {
+    chatLogLoaded = (async () => {
+      try {
+        const res = await fetch(`https://res.cloudinary.com/${CLOUDINARY_CLOUD_NAME}/raw/upload/${CLOUDINARY_FOLDER}/chat-log.txt`);
+        if (res.ok) chatLogText = await res.text();
+      } catch (err) { /* pehli dafa — log abhi bana nahi */ }
+    })();
+  }
+  return chatLogLoaded;
+}
+let chatLogQueue = Promise.resolve();
+function archiveText(senderWaId, text) {
+  chatLogQueue = chatLogQueue.then(async () => {
+    await ensureChatLogLoaded();
+    const line = formatLogLine(senderWaId, text);
+    chatLogText = chatLogText ? chatLogText + '\n' + line : line;
+    const url = await uploadToCloudinary(Buffer.from(chatLogText, 'utf8'), 'chat-log.txt', 'raw');
+    if (url) console.log('Archive: text save ho gaya:', senderWaId);
+  }).catch((err) => console.error('Archive text error:', err && err.message));
+  return chatLogQueue;
 }
 
 // replyOverride: photo/video/sticker ke liye pehle se tay jawab (getReply ke baghair)
@@ -433,8 +557,11 @@ app.post('/webhook', async (req, res) => {
         }
         continue;
       }
-      // Photo/video bheje to Imran ke lafz (6 Dec 2026) — delete na karein
+      // Photo/video bheje to save bhi kar lo (archive), phir Imran ke lafz
+      // (6 Dec 2026) — delete na karein
       if (msg.type === 'image' || msg.type === 'video') {
+        const media = msg.image || msg.video;
+        if (media && media.id) archiveMedia(digitsOnly(msg.from), media.id, msg.type, media.mime_type);
         scheduleReply(digitsOnly(msg.from), '', MEDIA_REPLY);
         continue;
       }
@@ -448,16 +575,26 @@ app.post('/webhook', async (req, res) => {
       // knowledge / FAQ). Sun na sake to Imran ke lafz (6 Dec 2026).
       if (msg.type === 'audio') {
         const mediaId = msg.audio && msg.audio.id;
-        const heard = mediaId ? await transcribeVoice(mediaId) : null;
+        // Voice pehle ek dafa download karo — phir usi se transcribe bhi
+        // aur archive (save) bhi, dobara download kiye baghair.
+        const buf = mediaId ? await downloadMetaMedia(mediaId) : null;
+        if (buf) archiveBuffer(digitsOnly(msg.from), buf, 'voice', (msg.audio && msg.audio.mime_type) || 'audio/ogg');
+        const heard = buf ? await transcribeVoice(mediaId, buf) : null;
         if (heard) {
           console.log('Voice note suna:', digitsOnly(msg.from), heard);
+          archiveText(digitsOnly(msg.from), '[voice] ' + heard);
           scheduleReply(digitsOnly(msg.from), heard);
         } else {
           scheduleReply(digitsOnly(msg.from), '', VOICE_REPLY);
         }
         continue;
       }
+      // Document aaye to save kar lo (jawab nahi dete — pehle jaisa)
+      if (msg.type === 'document' && msg.document && msg.document.id) {
+        archiveMedia(digitsOnly(msg.from), msg.document.id, 'document', msg.document.mime_type);
+      }
       if (msg.type !== 'text') continue; // document/location waghera ka jawab nahi
+      archiveText(digitsOnly(msg.from), msg.text && msg.text.body);
       scheduleReply(digitsOnly(msg.from), msg.text && msg.text.body);
     }
   } catch (err) {
@@ -471,4 +608,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`Bot server chal raha hai — port ${PORT}`));
 }
 
-module.exports = { getReply, app, BUSY_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, GEMINI_MODEL, UNKNOWN_QUESTION_REPLY };
+module.exports = { getReply, app, BUSY_REPLY, MEDIA_REPLY, VOICE_REPLY, markHumanReply, isHumanQuiet, HUMAN_COOLDOWN_MS, askGemini, askGeminiAudio, GEMINI_MODEL, UNKNOWN_QUESTION_REPLY, archiveFileName, formatLogLine, cloudinaryUploadUrl, CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET };
